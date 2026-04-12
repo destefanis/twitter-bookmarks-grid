@@ -1,8 +1,10 @@
 // Bookmarks data — loaded from bookmarks-data.json
 let ALL_BOOKMARKS = [];
 let FOLDERS = [];
-let BOOKMARKS_WITH_IMAGES = [];
+let FILTERED_BOOKMARKS = [];
 let activeFolder = "All";
+let searchQuery = "";
+let activeType = "All"; // "All" | "Images" | "Text"
 
 const CONFIG = {
   COLS: 5,
@@ -50,21 +52,31 @@ const buildMasonryLayout = () => {
   const colHeights = new Array(CONFIG.COLS).fill(0);
   const columns = Array.from({ length: CONFIG.COLS }, () => []);
 
-  for (const bm of BOOKMARKS_WITH_IMAGES) {
+  for (const bm of FILTERED_BOOKMARKS) {
     let minCol = 0;
     for (let c = 1; c < CONFIG.COLS; c++) {
       if (colHeights[c] < colHeights[minCol]) minCol = c;
     }
 
-    const img = bm.images[0];
-    const aspect = img.width / img.height;
     const itemW = colWidth - gap;
-    const itemH = itemW / aspect;
+    let itemH;
+    let type;
+
+    if (bm.images && bm.images.length > 0) {
+      const img = bm.images[0];
+      const aspect = img.width / img.height;
+      itemH = itemW / aspect;
+      type = "image";
+    } else {
+      const len = (bm.text || "").length;
+      itemH = len < 100 ? 160 : len < 200 ? 220 : 300;
+      type = "text";
+    }
 
     const x = minCol * colWidth + gap / 2;
     const y = colHeights[minCol] + gap / 2;
 
-    columns[minCol].push({ bookmark: bm, x, y, w: itemW, h: itemH });
+    columns[minCol].push({ bookmark: bm, type, x, y, w: itemW, h: itemH });
     colHeights[minCol] += itemH + gap;
   }
 
@@ -99,7 +111,7 @@ const createPool = () => {
     const el = document.createElement("div");
     el.className = "grid-item";
     el.style.display = "none";
-    el.innerHTML = `<img src="" alt="" loading="lazy" decoding="async">`;
+    el.innerHTML = `<img src="" alt="" loading="lazy" decoding="async"><div class="text-card-inner" style="display:none"><div class="text-card-body"></div><div class="text-card-handle"></div></div>`;
     grid.appendChild(el);
     pool.push(el);
     freePool.push(el);
@@ -116,6 +128,10 @@ const acquireElement = () => {
 const releaseElement = (el) => {
   el.style.display = "none";
   el.style.visibility = "";
+  const inner = el.querySelector(".text-card-inner");
+  if (inner) inner.style.display = "none";
+  const img = el.querySelector("img");
+  if (img) { img.style.display = ""; img.src = ""; }
   freePool.push(el);
 };
 
@@ -153,11 +169,13 @@ const renderVisibleItems = () => {
   const minCullY = Math.min(camY, state.targetOffset.y);
   const maxCullY = Math.max(camY, state.targetOffset.y);
 
-  // Compute tile range covering the full cull area + buffer
-  const startTileX = Math.floor((minCullX - buf) / totalWidth);
-  const endTileX = Math.floor((maxCullX + vw + buf) / totalWidth);
-  const startTileY = Math.floor((minCullY - buf) / maxColHeight);
-  const endTileY = Math.floor((maxCullY + vh + buf) / maxColHeight);
+  // Only tile when content exceeds viewport; otherwise show single copy
+  const tileX = totalWidth > vw;
+  const tileY = maxColHeight > vh;
+  const startTileX = tileX ? Math.floor((minCullX - buf) / totalWidth) : 0;
+  const endTileX = tileX ? Math.floor((maxCullX + vw + buf) / totalWidth) : 0;
+  const startTileY = tileY ? Math.floor((minCullY - buf) / maxColHeight) : 0;
+  const endTileY = tileY ? Math.floor((maxCullY + vh + buf) / maxColHeight) : 0;
 
   const visibleThisFrame = new Set();
 
@@ -205,11 +223,23 @@ const renderVisibleItems = () => {
           const el = acquireElement();
           if (!el) continue;
 
-          const img = el.querySelector("img");
-          const src = twitterImageUrl(item.bookmark.images[0].url, "medium");
-          if (img.src !== src) {
-            img.src = src;
-            img.alt = item.bookmark.text.substring(0, 60);
+          if (item.type === "text") {
+            const img = el.querySelector("img");
+            img.style.display = "none";
+            const inner = el.querySelector(".text-card-inner");
+            inner.style.display = "";
+            inner.querySelector(".text-card-body").textContent = item.bookmark.text;
+            inner.querySelector(".text-card-handle").textContent = `@${item.bookmark.authorHandle}`;
+          } else {
+            const inner = el.querySelector(".text-card-inner");
+            inner.style.display = "none";
+            const img = el.querySelector("img");
+            img.style.display = "";
+            const src = twitterImageUrl(item.bookmark.images[0].url, "medium");
+            if (img.src !== src) {
+              img.src = src;
+              img.alt = item.bookmark.text.substring(0, 60);
+            }
           }
 
           el.style.width = `${item.w}px`;
@@ -542,7 +572,13 @@ const onMouseUp = (e) => {
     const target = e.target.closest(".grid-item");
     if (target) {
       const bookmark = elToBookmark.get(target);
-      if (bookmark) openLightbox(target, bookmark);
+      if (bookmark) {
+        if (bookmark.images && bookmark.images.length > 0) {
+          openLightbox(target, bookmark);
+        } else {
+          window.open(bookmark.url, "_blank");
+        }
+      }
     }
   }
 };
@@ -608,25 +644,37 @@ const animate = () => {
 
 let isTransitioning = false;
 
-const applyFilter = (folder) => {
-  if (isTransitioning || folder === activeFolder) return;
+const applyFilters = () => {
+  if (isTransitioning) return;
   isTransitioning = true;
-  activeFolder = folder;
-  updatePillLabel();
 
-  // Animate out
   grid.style.transition = "opacity 0.2s ease";
   grid.style.opacity = "0";
 
   setTimeout(() => {
-    // Swap content while invisible
-    if (folder === "All") {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter((b) => b.images && b.images.length > 0);
-    } else {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
-        (b) => b.images && b.images.length > 0 && b.folders && b.folders.includes(folder)
+    let filtered = ALL_BOOKMARKS;
+
+    if (activeFolder !== "All") {
+      filtered = filtered.filter(
+        (b) => b.folders && b.folders.includes(activeFolder)
       );
     }
+
+    if (activeType === "Images") {
+      filtered = filtered.filter((b) => b.images && b.images.length > 0);
+    } else if (activeType === "Text") {
+      filtered = filtered.filter((b) => !b.images || b.images.length === 0);
+    }
+
+    if (searchQuery) {
+      filtered = filtered.filter(
+        (b) =>
+          (b.text || "").toLowerCase().includes(searchQuery) ||
+          (b.authorHandle || "").toLowerCase().includes(searchQuery)
+      );
+    }
+
+    FILTERED_BOOKMARKS = filtered;
 
     state.cameraOffset.x = 0;
     state.cameraOffset.y = 0;
@@ -641,7 +689,6 @@ const applyFilter = (folder) => {
     buildMasonryLayout();
     renderVisibleItems();
 
-    // Animate in
     void grid.offsetHeight;
     grid.style.transition = "opacity 0.3s ease";
     grid.style.opacity = "1";
@@ -653,12 +700,24 @@ const applyFilter = (folder) => {
   }, 250);
 };
 
-const createFolderPill = () => {
-  const pill = document.createElement("div");
+const applyFilter = (folder) => {
+  if (folder === activeFolder) return;
+  activeFolder = folder;
+  updatePillLabel();
+  applyFilters();
+};
+
+const createFolderPill = (toolbar) => {
+  // Divider before folder
+  const divider = document.createElement("div");
+  divider.className = "toolbar-divider";
+  toolbar.appendChild(divider);
+
+  const pill = document.createElement("button");
   pill.id = "folder-pill";
-  pill.className = "folder-pill";
-  pill.innerHTML = `<span id="folder-pill-label">All</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
-  document.body.appendChild(pill);
+  pill.className = "toolbar-folder-btn";
+  pill.innerHTML = `<span id="folder-pill-label">All</span><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
+  toolbar.appendChild(pill);
 
   const dropdown = document.createElement("div");
   dropdown.id = "folder-dropdown";
@@ -684,6 +743,12 @@ const createFolderPill = () => {
   pill.addEventListener("click", (e) => {
     e.stopPropagation();
     buildDropdown();
+    // Position dropdown above the toolbar
+    const rect = pill.getBoundingClientRect();
+    dropdown.style.bottom = `${window.innerHeight - rect.top + 8}px`;
+    dropdown.style.left = `${rect.left}px`;
+    dropdown.style.top = "auto";
+    dropdown.style.right = "auto";
     dropdown.classList.toggle("open");
   });
 
@@ -695,6 +760,96 @@ const createFolderPill = () => {
 const updatePillLabel = () => {
   const label = document.getElementById("folder-pill-label");
   if (label) label.textContent = activeFolder;
+};
+
+// --- Toolbar (search + type filter) ---
+
+const createToolbar = () => {
+  const toolbar = document.createElement("div");
+  toolbar.id = "toolbar";
+  toolbar.className = "toolbar";
+
+  // Type toggle segment
+  const toggle = document.createElement("div");
+  toggle.className = "toolbar-segment";
+  const types = ["All", "Images", "Text"];
+  for (const type of types) {
+    const btn = document.createElement("button");
+    btn.className = "toolbar-btn" + (type === activeType ? " active" : "");
+    btn.textContent = type;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (type === activeType) return;
+      activeType = type;
+      toggle.querySelectorAll(".toolbar-btn").forEach((b) =>
+        b.classList.toggle("active", b.textContent === type)
+      );
+      applyFilters();
+    });
+    toggle.appendChild(btn);
+  }
+  toolbar.appendChild(toggle);
+
+  // Divider
+  const divider = document.createElement("div");
+  divider.className = "toolbar-divider";
+  toolbar.appendChild(divider);
+
+  // Search segment
+  const search = document.createElement("div");
+  search.className = "toolbar-search";
+  search.innerHTML = `
+    <svg class="search-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <circle cx="7" cy="7" r="5"/><line x1="11" y1="11" x2="14" y2="14"/>
+    </svg>
+    <input id="search-input" type="text" placeholder="Search…" autocomplete="off" />
+    <button id="search-clear" class="search-clear" style="display:none" aria-label="Clear search">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <line x1="10" y1="4" x2="4" y2="10"/><line x1="4" y1="4" x2="10" y2="10"/>
+      </svg>
+    </button>
+  `;
+  toolbar.appendChild(search);
+
+  // Folder control
+  createFolderPill(toolbar);
+
+  document.body.appendChild(toolbar);
+
+  // Event handling
+  const input = toolbar.querySelector("#search-input");
+  const clearBtn = toolbar.querySelector("#search-clear");
+  let debounceTimer;
+
+  input.addEventListener("input", () => {
+    clearTimeout(debounceTimer);
+    clearBtn.style.display = input.value ? "" : "none";
+    debounceTimer = setTimeout(() => {
+      searchQuery = input.value.trim().toLowerCase();
+      applyFilters();
+    }, 200);
+  });
+
+  toolbar.addEventListener("mousedown", (e) => e.stopPropagation());
+  toolbar.addEventListener("touchstart", (e) => e.stopPropagation());
+
+  clearBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    input.value = "";
+    clearBtn.style.display = "none";
+    searchQuery = "";
+    applyFilters();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !state.lightboxOpen && document.activeElement !== input) {
+      e.preventDefault();
+      input.focus();
+    }
+    if (e.key === "Escape" && document.activeElement === input) {
+      input.blur();
+    }
+  });
 };
 
 // --- Init ---
@@ -711,11 +866,9 @@ const init = async () => {
       ALL_BOOKMARKS = data.bookmarks || [];
       FOLDERS = data.folders || [];
     }
-    BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
-      (b) => b.images && b.images.length > 0
-    );
+    FILTERED_BOOKMARKS = ALL_BOOKMARKS;
     console.log(
-      `Loaded ${BOOKMARKS_WITH_IMAGES.length} bookmarks with images, ${FOLDERS.length} folders`
+      `Loaded ${ALL_BOOKMARKS.length} bookmarks (${ALL_BOOKMARKS.filter((b) => b.images && b.images.length > 0).length} with images), ${FOLDERS.length} folders`
     );
   } catch (e) {
     console.error("Failed to load bookmarks data:", e);
@@ -725,7 +878,7 @@ const init = async () => {
   buildMasonryLayout();
   createPool();
   renderVisibleItems();
-  createFolderPill();
+  createToolbar();
 
   // Pre-warm Motion's animation engine so first lightbox open doesn't stutter
   const warmup = document.createElement("div");
