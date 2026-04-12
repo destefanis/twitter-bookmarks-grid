@@ -99,7 +99,7 @@ const createPool = () => {
     const el = document.createElement("div");
     el.className = "grid-item";
     el.style.display = "none";
-    el.innerHTML = `<img src="" alt="" loading="lazy" decoding="async">`;
+    el.innerHTML = `<img src="" alt="" loading="lazy" decoding="async" draggable="false">`;
     grid.appendChild(el);
     pool.push(el);
     freePool.push(el);
@@ -508,6 +508,7 @@ const copyLightboxImage = async () => {
 
 const onMouseDown = (e) => {
   if (state.lightboxOpen) return;
+  e.preventDefault();
   state.isDragging = true;
   state.hasDragged = false;
   state.dragStartPosition = { x: e.clientX, y: e.clientY };
