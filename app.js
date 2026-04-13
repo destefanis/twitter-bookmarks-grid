@@ -7,6 +7,7 @@ let activeFolder = "All";
 let activeTags = new Set(); // tag names — AND'd together
 let LISTS = {}; // { listName: Set<bookmarkId> } — in-memory
 let activeLists = new Set(); // selected list names — AND'd together
+let TOTAL_WITH_IMAGES = 0; // total filterable bookmarks (set once at load)
 
 const CONFIG = {
   COLS: 5,
@@ -650,6 +651,7 @@ const applyFilters = () => {
 
   setTimeout(() => {
     BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(matchesFilters);
+    updateBookmarkCount();
 
     state.cameraOffset.x = 0;
     state.cameraOffset.y = 0;
@@ -1111,6 +1113,28 @@ const updateSaveButtonState = () => {
   lightboxSave.classList.toggle("has-lists", bookmarkInAnyList(bm.id));
 };
 
+// --- Bookmark counter (top-left) ---
+
+const createBookmarkCounter = () => {
+  const el = document.createElement("div");
+  el.id = "bookmark-count";
+  el.innerHTML = `<span class="count-value">0</span><span class="count-label">bookmarks</span>`;
+  document.body.appendChild(el);
+  updateBookmarkCount();
+};
+
+const updateBookmarkCount = () => {
+  const el = document.getElementById("bookmark-count");
+  if (!el) return;
+  const current = BOOKMARKS_WITH_IMAGES.length;
+  const valueEl = el.querySelector(".count-value");
+  if (current === TOTAL_WITH_IMAGES) {
+    valueEl.textContent = current.toLocaleString();
+  } else {
+    valueEl.textContent = `${current.toLocaleString()} / ${TOTAL_WITH_IMAGES.toLocaleString()}`;
+  }
+};
+
 // --- Init ---
 
 const init = async () => {
@@ -1128,6 +1152,7 @@ const init = async () => {
     BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
       (b) => b.images && b.images.length > 0
     );
+    TOTAL_WITH_IMAGES = BOOKMARKS_WITH_IMAGES.length;
     console.log(
       `Loaded ${BOOKMARKS_WITH_IMAGES.length} bookmarks with images, ${FOLDERS.length} folders`
     );
@@ -1144,6 +1169,7 @@ const init = async () => {
   createFolderPill();
   createTagPill();
   createListPill();
+  createBookmarkCounter();
 
   // Pre-warm Motion's animation engine so first lightbox open doesn't stutter
   const warmup = document.createElement("div");
