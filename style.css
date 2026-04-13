@@ -143,6 +143,169 @@ body {
   transform: scale(0.5);
 }
 
+.lightbox-save {
+  position: absolute;
+  top: 144px;
+  right: 24px;
+  z-index: 102;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.3s ease, transform 0.3s ease, background 0.2s ease;
+  backdrop-filter: blur(8px);
+}
+
+.lightbox-overlay.active .lightbox-save {
+  opacity: 1;
+  transform: scale(1);
+  transition-delay: 0.3s;
+}
+
+.lightbox-save:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lightbox-save.has-lists .lightbox-save-icon {
+  fill: #fff;
+}
+
+.lightbox-save-menu {
+  position: fixed;
+  top: 144px;
+  right: 88px;
+  z-index: 103;
+  min-width: 240px;
+  max-width: 280px;
+  padding: 6px;
+  background: rgba(30, 30, 30, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.lightbox-save-menu.open {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.save-menu-header {
+  padding: 8px 12px 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.save-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px 8px 10px;
+  background: none;
+  border: none;
+  border-radius: 14px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+  font-family: inherit;
+}
+
+.save-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.save-menu-item .tag-check {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a0a0a;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.save-menu-item .tag-check svg {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+.save-menu-item.active .tag-check {
+  background: #fff;
+  border-color: #fff;
+}
+
+.save-menu-item.active .tag-check svg {
+  opacity: 1;
+}
+
+.save-menu-item .save-menu-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-menu-empty {
+  padding: 10px 12px 6px;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+}
+
+.save-menu-new {
+  display: flex;
+  gap: 6px;
+  padding: 8px 8px 6px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.save-menu-new input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.save-menu-new input:focus {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.save-menu-new input::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+
 .lightbox-info {
   position: absolute;
   left: 50%;
@@ -236,13 +399,20 @@ body {
   border-color: rgba(255, 255, 255, 0.25);
 }
 
-/* --- Folder Pill --- */
+/* --- Pill bar --- */
 
-.folder-pill {
+#pill-bar {
   position: fixed;
   top: 24px;
   right: 24px;
   z-index: 50;
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.folder-pill {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -256,20 +426,26 @@ body {
   font-weight: 500;
   cursor: pointer;
   backdrop-filter: blur(12px);
-  transition: background 0.2s ease;
+  transition: background 0.2s ease, border-color 0.2s ease;
   user-select: none;
+  white-space: nowrap;
 }
 
 .folder-pill:hover {
   background: rgba(255, 255, 255, 0.18);
 }
 
+.folder-pill--tags.has-selection {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
 .folder-dropdown {
-  position: fixed;
-  top: 64px;
-  right: 24px;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
   z-index: 50;
-  min-width: 160px;
+  min-width: 180px;
   padding: 6px;
   background: rgba(30, 30, 30, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -280,6 +456,13 @@ body {
   pointer-events: none;
   transition: opacity 0.2s ease, transform 0.2s ease;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  cursor: default;
+}
+
+.folder-dropdown--tags {
+  min-width: 220px;
+  max-height: 70vh;
+  overflow-y: auto;
 }
 
 .folder-dropdown.open {
@@ -300,6 +483,7 @@ body {
   text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+  font-family: inherit;
 }
 
 .folder-dropdown-item:hover {
@@ -310,4 +494,121 @@ body {
 .folder-dropdown-item.active {
   color: #fff;
   font-weight: 600;
+}
+
+/* Tag dropdown items: checkbox row layout */
+.tag-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 10px;
+}
+
+.tag-dropdown-item .tag-check {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a0a0a;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.tag-dropdown-item .tag-check svg {
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+
+.tag-dropdown-item.active .tag-check {
+  background: #fff;
+  border-color: #fff;
+}
+
+.tag-dropdown-item.active .tag-check svg {
+  opacity: 1;
+}
+
+.tag-dropdown-item .tag-name {
+  flex: 1;
+  text-transform: capitalize;
+}
+
+.tag-dropdown-item .tag-count {
+  color: rgba(255, 255, 255, 0.4);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.tag-clear-btn {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  padding-bottom: 10px;
+}
+
+.tag-clear-btn:hover {
+  color: #fff;
+  background: none;
+}
+
+/* --- List dropdown items (custom lists pill) --- */
+
+.list-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
+}
+
+.list-dropdown-item .list-delete {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+  padding: 0;
+}
+
+.list-dropdown-item .list-delete:hover {
+  background: rgba(255, 80, 80, 0.2);
+  color: #ff8080;
+}
+
+.list-dropdown-item .tag-name {
+  text-transform: none;
+}
+
+.save-menu-item .tag-name,
+.list-dropdown-item .tag-name {
+  text-transform: none;
+}
+
+/* --- Corner dot marker for bookmarks in a list --- */
+
+.grid-item.in-list::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 1;
 }

@@ -25,6 +25,9 @@ node sync-folders.js
 # Export bookmarks to JSON for the grid
 node export-bookmarks.js
 
+# Auto-tag bookmarks (optional, enables the Tags filter)
+node tag-bookmarks.js
+
 # Start browsing
 node server.js
 ```

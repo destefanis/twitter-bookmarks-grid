@@ -1,8 +1,12 @@
 // Bookmarks data — loaded from bookmarks-data.json
 let ALL_BOOKMARKS = [];
 let FOLDERS = [];
+let ALL_TAGS = []; // [{ name, count }] sorted by count desc
 let BOOKMARKS_WITH_IMAGES = [];
 let activeFolder = "All";
+let activeTags = new Set(); // tag names — AND'd together
+let LISTS = {}; // { listName: Set<bookmarkId> } — in-memory
+let activeLists = new Set(); // selected list names — AND'd together
 
 const CONFIG = {
   COLS: 5,
@@ -33,6 +37,8 @@ const lightboxClose = document.getElementById("lightbox-close");
 const lightboxTitle = document.getElementById("lightbox-title");
 const lightboxLink = document.getElementById("lightbox-link");
 const lightboxCopy = document.getElementById("lightbox-copy");
+const lightboxSave = document.getElementById("lightbox-save");
+const lightboxSaveMenu = document.getElementById("lightbox-save-menu");
 
 // --- Masonry layout data (pure data, no DOM) ---
 let layoutItems = []; // flat array: { key, bookmark, x, y, w, h }
@@ -215,6 +221,7 @@ const renderVisibleItems = () => {
           el.style.width = `${item.w}px`;
           el.style.height = `${item.h}px`;
           el.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+          el.classList.toggle("in-list", bookmarkInAnyList(item.bookmark.id));
 
           elToBookmark.set(el, item.bookmark);
           activeMap.set(visKey, {
@@ -375,6 +382,10 @@ const openLightbox = (el, bookmark) => {
   lightboxCopy.style.display = isVideo ? "none" : "";
   lightboxCopy.classList.remove("copied");
 
+  // Reset and sync save-to-list button state
+  closeSaveMenu();
+  updateSaveButtonState();
+
   // Store for close animation
   state.lightboxItem._startX = startX;
   state.lightboxItem._startY = startY;
@@ -421,6 +432,7 @@ const closeLightbox = () => {
   const video = lightboxClone?.querySelector("video");
   if (video) video.pause();
 
+  closeSaveMenu();
   overlay.classList.remove("active");
 
   // Animate from current lightbox size back to the grid element's position
@@ -608,25 +620,36 @@ const animate = () => {
 
 let isTransitioning = false;
 
-const applyFilter = (folder) => {
-  if (isTransitioning || folder === activeFolder) return;
+const matchesFilters = (b) => {
+  if (!b.images || b.images.length === 0) return false;
+  if (activeFolder !== "All") {
+    if (!b.folders || !b.folders.includes(activeFolder)) return false;
+  }
+  if (activeTags.size > 0) {
+    const tags = b.tags || [];
+    for (const t of activeTags) {
+      if (!tags.includes(t)) return false;
+    }
+  }
+  if (activeLists.size > 0) {
+    for (const listName of activeLists) {
+      const set = LISTS[listName];
+      if (!set || !set.has(b.id)) return false;
+    }
+  }
+  return true;
+};
+
+const applyFilters = () => {
+  if (isTransitioning) return;
   isTransitioning = true;
-  activeFolder = folder;
-  updatePillLabel();
 
   // Animate out
   grid.style.transition = "opacity 0.2s ease";
   grid.style.opacity = "0";
 
   setTimeout(() => {
-    // Swap content while invisible
-    if (folder === "All") {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter((b) => b.images && b.images.length > 0);
-    } else {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
-        (b) => b.images && b.images.length > 0 && b.folders && b.folders.includes(folder)
-      );
-    }
+    BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(matchesFilters);
 
     state.cameraOffset.x = 0;
     state.cameraOffset.y = 0;
@@ -653,17 +676,49 @@ const applyFilter = (folder) => {
   }, 250);
 };
 
+const setFolder = (folder) => {
+  if (folder === activeFolder) return;
+  activeFolder = folder;
+  updatePillLabel();
+  applyFilters();
+};
+
+const toggleTag = (tag) => {
+  if (activeTags.has(tag)) activeTags.delete(tag);
+  else activeTags.add(tag);
+  updateTagPillLabel();
+  applyFilters();
+};
+
+const clearTags = () => {
+  if (activeTags.size === 0) return;
+  activeTags.clear();
+  updateTagPillLabel();
+  applyFilters();
+};
+
+const getPillBar = () => {
+  let bar = document.getElementById("pill-bar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "pill-bar";
+    document.body.appendChild(bar);
+  }
+  return bar;
+};
+
 const createFolderPill = () => {
   const pill = document.createElement("div");
   pill.id = "folder-pill";
   pill.className = "folder-pill";
   pill.innerHTML = `<span id="folder-pill-label">All</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
-  document.body.appendChild(pill);
 
   const dropdown = document.createElement("div");
   dropdown.id = "folder-dropdown";
   dropdown.className = "folder-dropdown";
-  document.body.appendChild(dropdown);
+  pill.appendChild(dropdown);
+
+  getPillBar().appendChild(pill);
 
   const buildDropdown = () => {
     dropdown.innerHTML = "";
@@ -674,7 +729,7 @@ const createFolderPill = () => {
       item.textContent = name;
       item.addEventListener("click", (e) => {
         e.stopPropagation();
-        applyFilter(name);
+        setFolder(name);
         dropdown.classList.remove("open");
       });
       dropdown.appendChild(item);
@@ -683,18 +738,377 @@ const createFolderPill = () => {
 
   pill.addEventListener("click", (e) => {
     e.stopPropagation();
+    // Clicks inside an open dropdown shouldn't toggle the pill
+    if (dropdown.contains(e.target) && e.target !== pill) return;
     buildDropdown();
-    dropdown.classList.toggle("open");
+    const willOpen = !dropdown.classList.contains("open");
+    document.querySelectorAll(".folder-dropdown.open").forEach((d) => d.classList.remove("open"));
+    if (willOpen) dropdown.classList.add("open");
   });
 
   document.addEventListener("click", () => {
     dropdown.classList.remove("open");
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") dropdown.classList.remove("open");
   });
 };
 
 const updatePillLabel = () => {
   const label = document.getElementById("folder-pill-label");
   if (label) label.textContent = activeFolder;
+};
+
+// --- Tag filter ---
+
+const collectTags = () => {
+  const counts = new Map();
+  for (const b of ALL_BOOKMARKS) {
+    if (!b.images || b.images.length === 0) continue;
+    if (!b.tags) continue;
+    for (const t of b.tags) counts.set(t, (counts.get(t) || 0) + 1);
+  }
+  ALL_TAGS = [...counts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count);
+};
+
+const createTagPill = () => {
+  if (ALL_TAGS.length === 0) return;
+
+  const pill = document.createElement("div");
+  pill.id = "tag-pill";
+  pill.className = "folder-pill folder-pill--tags";
+  pill.innerHTML = `<span id="tag-pill-label">Tags</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
+
+  const dropdown = document.createElement("div");
+  dropdown.id = "tag-dropdown";
+  dropdown.className = "folder-dropdown folder-dropdown--tags";
+  pill.appendChild(dropdown);
+
+  getPillBar().appendChild(pill);
+
+  const buildDropdown = () => {
+    dropdown.innerHTML = "";
+
+    // Clear row — only visible when something is selected
+    if (activeTags.size > 0) {
+      const clearBtn = document.createElement("button");
+      clearBtn.className = "folder-dropdown-item tag-clear-btn";
+      clearBtn.textContent = `Clear (${activeTags.size})`;
+      clearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearTags();
+        buildDropdown();
+      });
+      dropdown.appendChild(clearBtn);
+    }
+
+    for (const { name, count } of ALL_TAGS) {
+      const item = document.createElement("button");
+      const selected = activeTags.has(name);
+      item.className = "folder-dropdown-item tag-dropdown-item" + (selected ? " active" : "");
+      item.innerHTML = `
+        <span class="tag-check" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </span>
+        <span class="tag-name">${name}</span>
+        <span class="tag-count">${count.toLocaleString()}</span>
+      `;
+      item.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleTag(name);
+        buildDropdown();
+      });
+      dropdown.appendChild(item);
+    }
+  };
+
+  pill.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (dropdown.contains(e.target) && e.target !== pill) return;
+    buildDropdown();
+    const willOpen = !dropdown.classList.contains("open");
+    document.querySelectorAll(".folder-dropdown.open").forEach((d) => d.classList.remove("open"));
+    if (willOpen) dropdown.classList.add("open");
+  });
+
+  document.addEventListener("click", () => {
+    dropdown.classList.remove("open");
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") dropdown.classList.remove("open");
+  });
+};
+
+const updateTagPillLabel = () => {
+  const label = document.getElementById("tag-pill-label");
+  if (!label) return;
+  label.textContent = activeTags.size > 0 ? `Tags · ${activeTags.size}` : "Tags";
+  const pill = document.getElementById("tag-pill");
+  if (pill) pill.classList.toggle("has-selection", activeTags.size > 0);
+};
+
+// --- Custom lists (user-curated, persisted in localStorage) ---
+
+const LISTS_STORAGE_KEY = "bookmark-lists-v1";
+
+const loadLists = () => {
+  try {
+    const raw = localStorage.getItem(LISTS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    LISTS = {};
+    for (const [name, ids] of Object.entries(parsed)) {
+      LISTS[name] = new Set(ids);
+    }
+  } catch (e) {
+    console.warn("Failed to load lists:", e);
+  }
+};
+
+const saveLists = () => {
+  const plain = {};
+  for (const [name, set] of Object.entries(LISTS)) {
+    plain[name] = [...set];
+  }
+  localStorage.setItem(LISTS_STORAGE_KEY, JSON.stringify(plain));
+};
+
+const createList = (name) => {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  if (!LISTS[trimmed]) LISTS[trimmed] = new Set();
+  saveLists();
+  return trimmed;
+};
+
+const deleteList = (name) => {
+  delete LISTS[name];
+  activeLists.delete(name);
+  saveLists();
+};
+
+const toggleBookmarkInList = (listName, bmId) => {
+  if (!LISTS[listName]) LISTS[listName] = new Set();
+  if (LISTS[listName].has(bmId)) LISTS[listName].delete(bmId);
+  else LISTS[listName].add(bmId);
+  saveLists();
+};
+
+const bookmarkInAnyList = (bmId) => {
+  for (const set of Object.values(LISTS)) {
+    if (set.has(bmId)) return true;
+  }
+  return false;
+};
+
+const refreshAllListMarkers = () => {
+  for (const entry of activeMap.values()) {
+    const bm = elToBookmark.get(entry.poolEl);
+    if (!bm) continue;
+    entry.poolEl.classList.toggle("in-list", bookmarkInAnyList(bm.id));
+  }
+};
+
+const getListNames = () => Object.keys(LISTS);
+
+// --- List filter pill ---
+
+const createListPill = () => {
+  const pill = document.createElement("div");
+  pill.id = "list-pill";
+  pill.className = "folder-pill folder-pill--tags";
+  pill.innerHTML = `<span id="list-pill-label">Lists</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
+
+  const dropdown = document.createElement("div");
+  dropdown.id = "list-dropdown";
+  dropdown.className = "folder-dropdown folder-dropdown--tags";
+  pill.appendChild(dropdown);
+
+  getPillBar().appendChild(pill);
+
+  const buildDropdown = () => {
+    dropdown.innerHTML = "";
+
+    if (activeLists.size > 0) {
+      const clearBtn = document.createElement("button");
+      clearBtn.className = "folder-dropdown-item tag-clear-btn";
+      clearBtn.textContent = `Clear (${activeLists.size})`;
+      clearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        activeLists.clear();
+        updateListPillLabel();
+        applyFilters();
+        buildDropdown();
+      });
+      dropdown.appendChild(clearBtn);
+    }
+
+    const names = getListNames();
+    if (names.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "save-menu-empty";
+      empty.textContent = "No lists yet. Open a bookmark to create one.";
+      dropdown.appendChild(empty);
+      return;
+    }
+
+    for (const name of names) {
+      const count = LISTS[name].size;
+      const selected = activeLists.has(name);
+      const row = document.createElement("div");
+      row.className = "folder-dropdown-item tag-dropdown-item list-dropdown-item" + (selected ? " active" : "");
+      row.innerHTML = `
+        <span class="tag-check" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </span>
+        <span class="tag-name"></span>
+        <span class="tag-count"></span>
+        <button class="list-delete" aria-label="Delete list" title="Delete list">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      `;
+      row.querySelector(".tag-name").textContent = name;
+      row.querySelector(".tag-count").textContent = count.toLocaleString();
+
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".list-delete")) return;
+        e.stopPropagation();
+        if (activeLists.has(name)) activeLists.delete(name);
+        else activeLists.add(name);
+        updateListPillLabel();
+        applyFilters();
+        buildDropdown();
+      });
+
+      row.querySelector(".list-delete").addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete list "${name}"? This cannot be undone.`)) return;
+        deleteList(name);
+        updateListPillLabel();
+        refreshAllListMarkers();
+        applyFilters();
+        buildDropdown();
+      });
+
+      dropdown.appendChild(row);
+    }
+  };
+
+  pill.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (dropdown.contains(e.target) && e.target !== pill) return;
+    buildDropdown();
+    const willOpen = !dropdown.classList.contains("open");
+    document.querySelectorAll(".folder-dropdown.open").forEach((d) => d.classList.remove("open"));
+    if (willOpen) dropdown.classList.add("open");
+  });
+
+  document.addEventListener("click", () => {
+    dropdown.classList.remove("open");
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") dropdown.classList.remove("open");
+  });
+};
+
+const updateListPillLabel = () => {
+  const label = document.getElementById("list-pill-label");
+  if (!label) return;
+  label.textContent = activeLists.size > 0 ? `Lists · ${activeLists.size}` : "Lists";
+  const pill = document.getElementById("list-pill");
+  if (pill) pill.classList.toggle("has-selection", activeLists.size > 0);
+};
+
+// --- Lightbox "save to list" menu ---
+
+const buildSaveMenu = () => {
+  lightboxSaveMenu.innerHTML = "";
+  const bm = state.lightboxItem?.bookmark;
+  if (!bm) return;
+
+  const names = getListNames();
+
+  if (names.length > 0) {
+    const header = document.createElement("div");
+    header.className = "save-menu-header";
+    header.textContent = "Save to";
+    lightboxSaveMenu.appendChild(header);
+
+    for (const name of names) {
+      const inList = LISTS[name].has(bm.id);
+      const row = document.createElement("button");
+      row.className = "save-menu-item" + (inList ? " active" : "");
+      row.innerHTML = `
+        <span class="tag-check" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </span>
+        <span class="save-menu-name"></span>
+      `;
+      row.querySelector(".save-menu-name").textContent = name;
+      row.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleBookmarkInList(name, bm.id);
+        updateSaveButtonState();
+        refreshAllListMarkers();
+        buildSaveMenu();
+      });
+      lightboxSaveMenu.appendChild(row);
+    }
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "save-menu-empty";
+    empty.textContent = "No lists yet — create one:";
+    lightboxSaveMenu.appendChild(empty);
+  }
+
+  const newRow = document.createElement("div");
+  newRow.className = "save-menu-new";
+  newRow.innerHTML = `<input type="text" placeholder="New list…" maxlength="60">`;
+  const input = newRow.querySelector("input");
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      const name = createList(input.value);
+      if (name) {
+        toggleBookmarkInList(name, bm.id);
+        updateSaveButtonState();
+        refreshAllListMarkers();
+        // Rebuild the list pill dropdown too if it's open
+        const listDrop = document.getElementById("list-dropdown");
+        if (listDrop && listDrop.classList.contains("open")) {
+          listDrop.classList.remove("open"); // force fresh rebuild next open
+        }
+        buildSaveMenu();
+      }
+    } else if (e.key === "Escape") {
+      closeSaveMenu();
+    }
+  });
+  lightboxSaveMenu.appendChild(newRow);
+};
+
+const openSaveMenu = () => {
+  buildSaveMenu();
+  lightboxSaveMenu.classList.add("open");
+};
+
+const closeSaveMenu = () => {
+  lightboxSaveMenu.classList.remove("open");
+};
+
+const updateSaveButtonState = () => {
+  const bm = state.lightboxItem?.bookmark;
+  if (!bm) {
+    lightboxSave.classList.remove("has-lists");
+    return;
+  }
+  lightboxSave.classList.toggle("has-lists", bookmarkInAnyList(bm.id));
 };
 
 // --- Init ---
@@ -722,10 +1136,14 @@ const init = async () => {
     return;
   }
 
+  collectTags();
+  loadLists();
   buildMasonryLayout();
   createPool();
   renderVisibleItems();
   createFolderPill();
+  createTagPill();
+  createListPill();
 
   // Pre-warm Motion's animation engine so first lightbox open doesn't stutter
   const warmup = document.createElement("div");
@@ -751,11 +1169,29 @@ const init = async () => {
     e.stopPropagation();
     copyLightboxImage();
   });
+  lightboxSave.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (lightboxSaveMenu.classList.contains("open")) closeSaveMenu();
+    else openSaveMenu();
+  });
+  lightboxSaveMenu.addEventListener("click", (e) => {
+    // clicks inside the menu shouldn't bubble to the overlay and close the lightbox
+    e.stopPropagation();
+  });
   overlay.addEventListener("click", (e) => {
+    if (lightboxSaveMenu.classList.contains("open")) {
+      closeSaveMenu();
+      return;
+    }
     if (e.target === overlay) closeLightbox();
   });
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.lightboxOpen) closeLightbox();
+    if (e.key !== "Escape") return;
+    if (lightboxSaveMenu.classList.contains("open")) {
+      closeSaveMenu();
+      return;
+    }
+    if (state.lightboxOpen) closeLightbox();
   });
 
   animate();
