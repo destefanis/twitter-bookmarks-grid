@@ -1,690 +1,148 @@
-// Bookmarks data — loaded from bookmarks-data.json
-let ALL_BOOKMARKS = [];
-let FOLDERS = [];
-let BOOKMARKS_WITH_IMAGES = [];
-let activeFolder = "All";
-
-const CONFIG = {
-  COLS: 5,
-  GAP: 18,
-  easingFactor: 0.1,
-  POOL_SIZE: 500,
-  BUFFER: 600, // px buffer outside viewport to pre-render
+const COORDS = {
+  latitude: 68.2,
+  longitude: 14.4,
+  timezone: "Europe/Oslo",
 };
 
-const state = {
-  cameraOffset: { x: 0, y: 0 },
-  targetOffset: { x: 0, y: 0 },
-  isDragging: false,
-  previousMousePosition: { x: 0, y: 0 },
-  dragStartPosition: { x: 0, y: 0 },
-  hasDragged: false,
-  touchStart: null,
-  lightboxOpen: false,
-  lightboxItem: null,
-  lightboxAnimating: false,
+const WEATHER_CODE_LABEL = {
+  0: "Clear Sky",
+  1: "Mainly Clear",
+  2: "Partly Cloudy",
+  3: "Overcast",
+  45: "Fog",
+  48: "Rime Fog",
+  51: "Light Drizzle",
+  53: "Drizzle",
+  55: "Dense Drizzle",
+  56: "Freezing Drizzle",
+  57: "Heavy Freezing Drizzle",
+  61: "Light Rain",
+  63: "Rain",
+  65: "Heavy Rain",
+  66: "Freezing Rain",
+  67: "Heavy Freezing Rain",
+  71: "Light Snow",
+  73: "Snow",
+  75: "Heavy Snow",
+  77: "Snow Grains",
+  80: "Rain Showers",
+  81: "Heavy Showers",
+  82: "Violent Showers",
+  85: "Snow Showers",
+  86: "Heavy Snow Showers",
+  95: "Thunderstorm",
+  96: "Storm with Hail",
+  99: "Heavy Storm with Hail",
 };
 
-const viewport = document.getElementById("viewport");
-const container = document.getElementById("container");
-const grid = document.getElementById("grid");
-const overlay = document.getElementById("lightbox-overlay");
-const lightboxClose = document.getElementById("lightbox-close");
-const lightboxTitle = document.getElementById("lightbox-title");
-const lightboxLink = document.getElementById("lightbox-link");
+const temperatureEl = document.getElementById("temperature");
+const conditionEl = document.getElementById("condition");
+const highLowEl = document.getElementById("high-low");
+const precipitationEl = document.getElementById("precipitation");
+const localTimeEl = document.getElementById("local-time");
+const refreshBtn = document.getElementById("refresh");
+const unitToggleBtn = document.getElementById("unit-toggle");
+const rainLayerEl = document.getElementById("rain-layer");
 
-// --- Masonry layout data (pure data, no DOM) ---
-let layoutItems = []; // flat array: { key, bookmark, x, y, w, h }
-let colWidth = 0;
-let totalWidth = 0;
-let maxColHeight = 0;
+let useFahrenheit = false;
+let weatherState = null;
 
-const buildMasonryLayout = () => {
-  const vw = window.innerWidth;
-  const gap = CONFIG.GAP;
+const cToF = (celsius) => (celsius * 9) / 5 + 32;
 
-  colWidth = Math.floor((vw - gap) / CONFIG.COLS);
-  totalWidth = colWidth * CONFIG.COLS;
-
-  const colHeights = new Array(CONFIG.COLS).fill(0);
-  const columns = Array.from({ length: CONFIG.COLS }, () => []);
-
-  for (const bm of BOOKMARKS_WITH_IMAGES) {
-    let minCol = 0;
-    for (let c = 1; c < CONFIG.COLS; c++) {
-      if (colHeights[c] < colHeights[minCol]) minCol = c;
-    }
-
-    const img = bm.images[0];
-    const aspect = img.width / img.height;
-    const itemW = colWidth - gap;
-    const itemH = itemW / aspect;
-
-    const x = minCol * colWidth + gap / 2;
-    const y = colHeights[minCol] + gap / 2;
-
-    columns[minCol].push({ bookmark: bm, x, y, w: itemW, h: itemH });
-    colHeights[minCol] += itemH + gap;
-  }
-
-  maxColHeight = Math.max(...colHeights);
-
-  // Flatten into a single array with stable keys
-  layoutItems = [];
-  for (let col = 0; col < CONFIG.COLS; col++) {
-    for (let row = 0; row < columns[col].length; row++) {
-      const item = columns[col][row];
-      layoutItems.push({
-        key: `${col}-${row}`,
-        ...item,
-      });
-    }
-  }
+const formatTemp = (celsiusValue) => {
+  const value = useFahrenheit ? cToF(celsiusValue) : celsiusValue;
+  const unit = useFahrenheit ? "°F" : "°C";
+  return `${Math.round(value)}${unit}`;
 };
 
-// --- DOM Pool ---
-const pool = []; // all pool elements
-const freePool = []; // available elements
-const activeMap = new Map(); // visKey → { poolEl, layoutItem, screenX, screenY }
-const elToBookmark = new WeakMap(); // poolEl → bookmark (for click handler)
+const formatRain = (millimeterValue) => `${Number(millimeterValue || 0).toFixed(1)} mm`;
 
-const createPool = () => {
-  grid.innerHTML = "";
-  pool.length = 0;
-  freePool.length = 0;
-  activeMap.clear();
-
-  for (let i = 0; i < CONFIG.POOL_SIZE; i++) {
-    const el = document.createElement("div");
-    el.className = "grid-item";
-    el.style.display = "none";
-    el.innerHTML = `<img src="" alt="" loading="lazy" decoding="async">`;
-    grid.appendChild(el);
-    pool.push(el);
-    freePool.push(el);
-  }
-};
-
-const acquireElement = () => {
-  if (freePool.length === 0) return null;
-  const el = freePool.pop();
-  el.style.display = "";
-  return el;
-};
-
-const releaseElement = (el) => {
-  el.style.display = "none";
-  el.style.visibility = "";
-  freePool.push(el);
-};
-
-// --- Twitter image sizing ---
-// Twitter serves different sizes via ?format=jpg&name=small|medium|large|orig
-const twitterImageUrl = (url, size = "small") => {
-  // Strip any existing params
-  const base = url.split("?")[0];
-  const ext = base.match(/\.(jpg|jpeg|png)$/i);
-  const format = ext ? ext[1].toLowerCase() : "jpg";
-  return `${base}?format=${format}&name=${size}`;
-};
-
-// --- Virtualized Renderer ---
-
-// Wraps a value into [0, period) range
-const wrap = (value, period) => ((value % period) + period) % period;
-
-const renderVisibleItems = () => {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const buf = CONFIG.BUFFER;
-
-  // The pool element the lightbox is using — don't touch it
-  const lightboxEl = state.lightboxItem?.element || null;
-
-  // Use current eased position for rendering transforms
-  const camX = state.cameraOffset.x;
-  const camY = state.cameraOffset.y;
-
-  // Use the UNION of current + target area for culling,
-  // so items at the scroll destination are pre-created
-  const minCullX = Math.min(camX, state.targetOffset.x);
-  const maxCullX = Math.max(camX, state.targetOffset.x);
-  const minCullY = Math.min(camY, state.targetOffset.y);
-  const maxCullY = Math.max(camY, state.targetOffset.y);
-
-  // Compute tile range covering the full cull area + buffer
-  const startTileX = Math.floor((minCullX - buf) / totalWidth);
-  const endTileX = Math.floor((maxCullX + vw + buf) / totalWidth);
-  const startTileY = Math.floor((minCullY - buf) / maxColHeight);
-  const endTileY = Math.floor((maxCullY + vh + buf) / maxColHeight);
-
-  const visibleThisFrame = new Set();
-
-  for (let i = 0; i < layoutItems.length; i++) {
-    const item = layoutItems[i];
-
-    for (let ty = startTileY; ty <= endTileY; ty++) {
-      for (let tx = startTileX; tx <= endTileX; tx++) {
-        // World position of this item in this tile
-        const worldX = item.x + tx * totalWidth;
-        const worldY = item.y + ty * maxColHeight;
-
-        // Screen position (for rendering)
-        const sx = worldX - camX;
-        const sy = worldY - camY;
-
-        // Also check against target position (for pre-loading)
-        const txs = worldX - state.targetOffset.x;
-        const tys = worldY - state.targetOffset.y;
-
-        // Visible if on screen at current cam OR at target cam
-        const visibleAtCam =
-          sx + item.w >= -buf && sx <= vw + buf &&
-          sy + item.h >= -buf && sy <= vh + buf;
-        const visibleAtTarget =
-          txs + item.w >= -buf && txs <= vw + buf &&
-          tys + item.h >= -buf && tys <= vh + buf;
-
-        if (!visibleAtCam && !visibleAtTarget) {
-          continue;
-        }
-
-        const visKey = `${item.key}_${tx}_${ty}`;
-        visibleThisFrame.add(visKey);
-
-        const existing = activeMap.get(visKey);
-        if (existing) {
-          // Don't reposition the element the lightbox is using (it's hidden)
-          if (existing.poolEl !== lightboxEl) {
-            existing.poolEl.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
-          }
-          existing.screenX = sx;
-          existing.screenY = sy;
-        } else {
-          const el = acquireElement();
-          if (!el) continue;
-
-          const img = el.querySelector("img");
-          const src = twitterImageUrl(item.bookmark.images[0].url, "medium");
-          if (img.src !== src) {
-            img.src = src;
-            img.alt = item.bookmark.text.substring(0, 60);
-          }
-
-          el.style.width = `${item.w}px`;
-          el.style.height = `${item.h}px`;
-          el.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
-
-          elToBookmark.set(el, item.bookmark);
-          activeMap.set(visKey, {
-            poolEl: el,
-            layoutItem: item,
-            screenX: sx,
-            screenY: sy,
-          });
-        }
-      }
-    }
-  }
-
-  // Release elements that are no longer visible
-  // But never release the element the lightbox is using
-  for (const [visKey, entry] of activeMap) {
-    if (!visibleThisFrame.has(visKey) && entry.poolEl !== lightboxEl) {
-      releaseElement(entry.poolEl);
-      elToBookmark.delete(entry.poolEl);
-      activeMap.delete(visKey);
-    }
-  }
-};
-
-// --- Lightbox ---
-
-const DRAG_THRESHOLD = 5;
-
-const easeInOutQuart = (t) =>
-  t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
-
-// Slight overshoot then settle — gives a soft bounce
-const easeOutBack = (t) => {
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-};
-
-const animateValue = (from, to, duration, onUpdate, onDone, easing = easeInOutQuart) => {
-  const start = performance.now();
-  const tick = (now) => {
-    const elapsed = Math.min((now - start) / duration, 1);
-    const eased = easing(elapsed);
-    onUpdate(from + (to - from) * eased);
-    if (elapsed < 1) requestAnimationFrame(tick);
-    else if (onDone) onDone();
-  };
-  requestAnimationFrame(tick);
-};
-
-let lightboxClone = null;
-
-const openLightbox = (el, bookmark) => {
-  if (state.lightboxOpen || state.lightboxAnimating) return;
-
-  state.lightboxAnimating = true;
-  state.lightboxOpen = true;
-  state.lightboxItem = { element: el, bookmark };
-
-  const rect = el.getBoundingClientRect();
-
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const maxW = vw * 0.7;
-  const maxH = vh * 0.7;
-
-  const aspectRatio = rect.width / rect.height;
-  let targetW, targetH;
-  if (maxW / maxH > aspectRatio) {
-    targetH = maxH;
-    targetW = targetH * aspectRatio;
-  } else {
-    targetW = maxW;
-    targetH = targetW / aspectRatio;
-  }
-
-  const startX = rect.left;
-  const startY = rect.top;
-  const startW = rect.width;
-  const startH = rect.height;
-  // End position: centered in viewport at target size
-  const endX = (vw - targetW) / 2;
-  const endY = (vh - targetH) / 2;
-
-  el.style.visibility = "hidden";
-
-  lightboxClone = el.cloneNode(true);
-  lightboxClone.classList.add("lightbox-active");
-  lightboxClone.style.width = `${startW}px`;
-  lightboxClone.style.height = `${startH}px`;
-  lightboxClone.style.display = "";
-  lightboxClone.style.visibility = "visible";
-  lightboxClone.style.transform = `translate3d(${startX}px, ${startY}px, 0)`;
-  // Layer high-res image on top that fades in when loaded
-  if (bookmark) {
-    const hiRes = new Image();
-    hiRes.src = twitterImageUrl(bookmark.images[0].url, "4096x4096");
-    hiRes.alt = "";
-    hiRes.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:24px;opacity:0;transition:opacity 0.3s ease;";
-    hiRes.onload = () => { hiRes.style.opacity = "1"; };
-    lightboxClone.appendChild(hiRes);
-
-    // For videos, add a play button that opens the tweet in a new tab
-    if (bookmark.images[0].type === "video" || bookmark.images[0].type === "animated_gif") {
-      const playBtn = document.createElement("button");
-      playBtn.className = "lightbox-play-btn";
-      playBtn.innerHTML = `<span class="play-pill"><img src="assets/play-icon.svg" class="play-pill-icon" alt=""><span>Play on Twitter</span></span>`;
-      playBtn.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:none;border:none;cursor:pointer;z-index:2;pointer-events:auto;";
-      playBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        window.open(bookmark.url, "_blank");
-      });
-      lightboxClone.appendChild(playBtn);
-    }
-  }
-  document.body.appendChild(lightboxClone);
-
-  overlay.classList.add("active");
-
-  if (bookmark) {
-    lightboxTitle.textContent =
-      bookmark.text.length > 120
-        ? bookmark.text.substring(0, 120) + "…"
-        : bookmark.text;
-    lightboxLink.href = bookmark.url;
-    lightboxLink.textContent = `@${bookmark.authorHandle}`;
-  }
-
-  // Position info just below the media
-  const lightboxInfo = document.getElementById("lightbox-info");
-  lightboxInfo.style.top = `${endY + targetH + 16}px`;
-
-  // Store for close animation
-  state.lightboxItem._startX = startX;
-  state.lightboxItem._startY = startY;
-  state.lightboxItem._startW = startW;
-  state.lightboxItem._startH = startH;
-  state.lightboxItem._endX = endX;
-  state.lightboxItem._endY = endY;
-  state.lightboxItem._endW = targetW;
-  state.lightboxItem._endH = targetH;
-
-  // Scale duration with travel distance so far items don't rush
-  const dx = endX - startX;
-  const dy = endY - startY;
-  const distance = Math.sqrt(dx * dx + dy * dy);
-  const baseDuration = 0.45;
-  const springDuration = baseDuration + Math.min(distance / 2000, 0.25);
-  const springTransition = { type: "spring", duration: springDuration, bounce: 0.15 };
-
-  Motion.animate(
-    lightboxClone,
-    {
-      width: [`${startW}px`, `${targetW}px`],
-      height: [`${startH}px`, `${targetH}px`],
-      transform: [
-        `translate3d(${startX}px, ${startY}px, 0)`,
-        `translate3d(${endX}px, ${endY}px, 0)`,
-      ],
-    },
-    springTransition
-  ).then(() => {
-    state.lightboxAnimating = false;
+const updateClock = () => {
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: COORDS.timezone,
+    hour12: false,
   });
-
-  // Animate play pill in partway through the lightbox animation
-  setTimeout(() => {
-    const pill = lightboxClone?.querySelector(".play-pill");
-    if (pill) pill.classList.add("visible");
-  }, 200);
+  localTimeEl.textContent = `Local time ${formatter.format(new Date())}`;
 };
 
-const closeLightbox = () => {
-  if (!state.lightboxOpen || state.lightboxAnimating || !state.lightboxItem)
+const renderWeather = () => {
+  if (!weatherState) {
     return;
-
-  state.lightboxAnimating = true;
-  const { element: el } = state.lightboxItem;
-
-  // Hide play pill immediately
-  const pill = lightboxClone?.querySelector(".play-pill");
-  if (pill) pill.classList.remove("visible");
-
-  overlay.classList.remove("active");
-
-  // Animate from current lightbox size back to the grid element's position
-  const originalRect = el.getBoundingClientRect();
-  const endX = originalRect.left;
-  const endY = originalRect.top;
-  const endW = originalRect.width;
-  const endH = originalRect.height;
-
-  const fromX = state.lightboxItem._endX;
-  const fromY = state.lightboxItem._endY;
-  const fromW = state.lightboxItem._endW;
-  const fromH = state.lightboxItem._endH;
-
-  const closeTransition = { type: "spring", duration: 0.4, bounce: 0 };
-
-  Motion.animate(
-    lightboxClone,
-    {
-      width: [`${fromW}px`, `${endW}px`],
-      height: [`${fromH}px`, `${endH}px`],
-      transform: [
-        `translate3d(${fromX}px, ${fromY}px, 0)`,
-        `translate3d(${endX}px, ${endY}px, 0)`,
-      ],
-    },
-    closeTransition
-  ).then(() => {
-    lightboxClone.remove();
-    lightboxClone = null;
-    el.style.visibility = "";
-    state.lightboxOpen = false;
-    state.lightboxItem = null;
-    state.lightboxAnimating = false;
-  });
-};
-
-// --- Input Handlers ---
-
-const onMouseDown = (e) => {
-  if (state.lightboxOpen) return;
-  state.isDragging = true;
-  state.hasDragged = false;
-  state.dragStartPosition = { x: e.clientX, y: e.clientY };
-  viewport.classList.add("grabbing");
-  state.previousMousePosition = { x: e.clientX, y: e.clientY };
-};
-
-const onMouseMove = (e) => {
-  if (!state.isDragging) return;
-
-  const totalDx = e.clientX - state.dragStartPosition.x;
-  const totalDy = e.clientY - state.dragStartPosition.y;
-  if (Math.sqrt(totalDx * totalDx + totalDy * totalDy) > DRAG_THRESHOLD) {
-    state.hasDragged = true;
   }
 
-  const deltaX = e.clientX - state.previousMousePosition.x;
-  const deltaY = e.clientY - state.previousMousePosition.y;
-
-  state.targetOffset.x -= deltaX;
-  state.targetOffset.y -= deltaY;
-
-  state.previousMousePosition = { x: e.clientX, y: e.clientY };
+  const { currentTemp, code, high, low, rain } = weatherState;
+  temperatureEl.textContent = formatTemp(currentTemp);
+  conditionEl.textContent = WEATHER_CODE_LABEL[code] || "Current Weather";
+  highLowEl.textContent = `H ${formatTemp(high)} / L ${formatTemp(low)}`;
+  precipitationEl.textContent = `Rain ${formatRain(rain)}`;
+  unitToggleBtn.textContent = useFahrenheit ? "Switch to °C" : "Switch to °F";
 };
 
-const onMouseUp = (e) => {
-  const wasDragging = state.isDragging;
-  state.isDragging = false;
-  viewport.classList.remove("grabbing");
+const buildRain = () => {
+  rainLayerEl.innerHTML = "";
 
-  if (wasDragging && !state.hasDragged && !state.lightboxOpen) {
-    const target = e.target.closest(".grid-item");
-    if (target) {
-      const bookmark = elToBookmark.get(target);
-      if (bookmark) openLightbox(target, bookmark);
-    }
+  for (let i = 0; i < 60; i++) {
+    const drop = document.createElement("span");
+    drop.className = "drop";
+    drop.style.left = `${Math.random() * 100}%`;
+    drop.style.animationDuration = `${0.75 + Math.random() * 0.95}s`;
+    drop.style.animationDelay = `${Math.random() * 1.1}s`;
+    drop.style.opacity = `${0.2 + Math.random() * 0.45}`;
+    drop.style.height = `${9 + Math.random() * 11}px`;
+    rainLayerEl.appendChild(drop);
   }
 };
 
-const onTouchStart = (e) => {
-  if (e.touches.length === 1) {
-    state.touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  }
-};
+const fetchWeather = async () => {
+  refreshBtn.disabled = true;
+  refreshBtn.textContent = "Refreshing...";
 
-const onTouchMove = (e) => {
-  if (e.touches.length === 1 && state.touchStart) {
-    e.preventDefault();
-    const deltaX = e.touches[0].clientX - state.touchStart.x;
-    const deltaY = e.touches[0].clientY - state.touchStart.y;
-
-    state.targetOffset.x -= deltaX;
-    state.targetOffset.y -= deltaY;
-
-    state.touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  }
-};
-
-const onTouchEnd = () => {
-  state.touchStart = null;
-};
-
-const onWheel = (e) => {
-  e.preventDefault();
-  if (state.lightboxOpen) return;
-  state.targetOffset.x += e.deltaX;
-  state.targetOffset.y += e.deltaY;
-};
-
-const onWindowResize = () => {
-  buildMasonryLayout();
-  // Return all active elements to pool
-  for (const [visKey, entry] of activeMap) {
-    releaseElement(entry.poolEl);
-    activeMap.delete(visKey);
-  }
-  renderVisibleItems();
-};
-
-// --- Animation Loop ---
-
-const animate = () => {
-  requestAnimationFrame(animate);
-
-  const dx = state.targetOffset.x - state.cameraOffset.x;
-  const dy = state.targetOffset.y - state.cameraOffset.y;
-
-  if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
-    state.cameraOffset.x += dx * CONFIG.easingFactor;
-    state.cameraOffset.y += dy * CONFIG.easingFactor;
-    renderVisibleItems();
-  }
-};
-
-// --- Init ---
-
-// --- Folder filter ---
-
-let isTransitioning = false;
-
-const applyFilter = (folder) => {
-  if (isTransitioning || folder === activeFolder) return;
-  isTransitioning = true;
-  activeFolder = folder;
-  updatePillLabel();
-
-  // Animate out
-  grid.style.transition = "opacity 0.2s ease";
-  grid.style.opacity = "0";
-
-  setTimeout(() => {
-    // Swap content while invisible
-    if (folder === "All") {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter((b) => b.images && b.images.length > 0);
-    } else {
-      BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
-        (b) => b.images && b.images.length > 0 && b.folders && b.folders.includes(folder)
-      );
-    }
-
-    state.cameraOffset.x = 0;
-    state.cameraOffset.y = 0;
-    state.targetOffset.x = 0;
-    state.targetOffset.y = 0;
-
-    for (const [visKey, entry] of activeMap) {
-      releaseElement(entry.poolEl);
-      activeMap.delete(visKey);
-    }
-
-    buildMasonryLayout();
-    renderVisibleItems();
-
-    // Animate in
-    void grid.offsetHeight;
-    grid.style.transition = "opacity 0.3s ease";
-    grid.style.opacity = "1";
-
-    setTimeout(() => {
-      grid.style.transition = "";
-      isTransitioning = false;
-    }, 300);
-  }, 250);
-};
-
-const createFolderPill = () => {
-  const pill = document.createElement("div");
-  pill.id = "folder-pill";
-  pill.className = "folder-pill";
-  pill.innerHTML = `<span id="folder-pill-label">All</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><polyline points="3,4.5 6,7.5 9,4.5"/></svg>`;
-  document.body.appendChild(pill);
-
-  const dropdown = document.createElement("div");
-  dropdown.id = "folder-dropdown";
-  dropdown.className = "folder-dropdown";
-  document.body.appendChild(dropdown);
-
-  const buildDropdown = () => {
-    dropdown.innerHTML = "";
-    const options = ["All", ...FOLDERS.map((f) => f.name)];
-    for (const name of options) {
-      const item = document.createElement("button");
-      item.className = "folder-dropdown-item" + (name === activeFolder ? " active" : "");
-      item.textContent = name;
-      item.addEventListener("click", (e) => {
-        e.stopPropagation();
-        applyFilter(name);
-        dropdown.classList.remove("open");
-      });
-      dropdown.appendChild(item);
-    }
-  };
-
-  pill.addEventListener("click", (e) => {
-    e.stopPropagation();
-    buildDropdown();
-    dropdown.classList.toggle("open");
-  });
-
-  document.addEventListener("click", () => {
-    dropdown.classList.remove("open");
-  });
-};
-
-const updatePillLabel = () => {
-  const label = document.getElementById("folder-pill-label");
-  if (label) label.textContent = activeFolder;
-};
-
-// --- Init ---
-
-const init = async () => {
   try {
-    const res = await fetch("./bookmarks-data.json");
-    const data = await res.json();
-    // Support both old format (array) and new format ({ folders, bookmarks })
-    if (Array.isArray(data)) {
-      ALL_BOOKMARKS = data;
-      FOLDERS = [];
-    } else {
-      ALL_BOOKMARKS = data.bookmarks || [];
-      FOLDERS = data.folders || [];
+    const url = new URL("https://api.open-meteo.com/v1/forecast");
+    url.searchParams.set("latitude", COORDS.latitude);
+    url.searchParams.set("longitude", COORDS.longitude);
+    url.searchParams.set("timezone", COORDS.timezone);
+    url.searchParams.set("forecast_days", "1");
+    url.searchParams.set("current", "temperature_2m,weather_code");
+    url.searchParams.set("daily", "temperature_2m_max,temperature_2m_min,precipitation_sum");
+
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
     }
-    BOOKMARKS_WITH_IMAGES = ALL_BOOKMARKS.filter(
-      (b) => b.images && b.images.length > 0
-    );
-    console.log(
-      `Loaded ${BOOKMARKS_WITH_IMAGES.length} bookmarks with images, ${FOLDERS.length} folders`
-    );
-  } catch (e) {
-    console.error("Failed to load bookmarks data:", e);
-    return;
+
+    const data = await response.json();
+    weatherState = {
+      currentTemp: data.current.temperature_2m,
+      code: data.current.weather_code,
+      high: data.daily.temperature_2m_max[0],
+      low: data.daily.temperature_2m_min[0],
+      rain: data.daily.precipitation_sum[0],
+    };
+
+    renderWeather();
+  } catch (error) {
+    conditionEl.textContent = "Data unavailable";
+    precipitationEl.textContent = "Rain -- mm";
+    temperatureEl.textContent = "--°";
+    highLowEl.textContent = "H --° / L --°";
+    console.error("Weather fetch failed:", error);
+  } finally {
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = "Refresh";
   }
-
-  buildMasonryLayout();
-  createPool();
-  renderVisibleItems();
-  createFolderPill();
-
-  // Pre-warm Motion's animation engine so first lightbox open doesn't stutter
-  const warmup = document.createElement("div");
-  warmup.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;";
-  document.body.appendChild(warmup);
-  Motion.animate(warmup, { opacity: [0, 1] }, { duration: 0.01 }).then(() => warmup.remove());
-
-  viewport.addEventListener("mousedown", onMouseDown);
-  viewport.addEventListener("mousemove", onMouseMove);
-  viewport.addEventListener("mouseup", onMouseUp);
-  viewport.addEventListener("mouseleave", onMouseUp);
-  viewport.addEventListener("wheel", onWheel, { passive: false });
-  viewport.addEventListener("touchstart", onTouchStart);
-  viewport.addEventListener("touchmove", onTouchMove, { passive: false });
-  viewport.addEventListener("touchend", onTouchEnd);
-  window.addEventListener("resize", onWindowResize);
-
-  lightboxClose.addEventListener("click", (e) => {
-    e.stopPropagation();
-    closeLightbox();
-  });
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) closeLightbox();
-  });
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.lightboxOpen) closeLightbox();
-  });
-
-  animate();
 };
 
-init();
+refreshBtn.addEventListener("click", fetchWeather);
+
+unitToggleBtn.addEventListener("click", () => {
+  useFahrenheit = !useFahrenheit;
+  renderWeather();
+});
+
+buildRain();
+updateClock();
+fetchWeather();
+setInterval(updateClock, 30000);

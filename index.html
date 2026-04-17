@@ -3,29 +3,40 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bookmarks</title>
+  <title>Lofoten Weather Card</title>
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="viewport">
-    <div id="container">
-      <div id="grid"></div>
-    </div>
-  </div>
-  <div id="lightbox-overlay" class="lightbox-overlay">
-    <button id="lightbox-close" class="lightbox-close" aria-label="Close">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-    </button>
-    <div id="lightbox-info" class="lightbox-info">
-      <h2 id="lightbox-title" class="lightbox-title">Bookmark Title</h2>
-      <a id="lightbox-link" class="lightbox-link" href="#" target="_blank" rel="noopener">View original</a>
-    </div>
-  </div>
-  <script src="node_modules/motion/dist/motion.js"></script>
+  <main class="page" aria-label="Lofoten weather card app">
+    <article class="weather-card" aria-live="polite">
+      <div class="rain-layer" id="rain-layer" aria-hidden="true"></div>
+
+      <header class="card-top">
+        <div>
+          <p class="kicker">Lofoten</p>
+          <h1 id="condition">Loading...</h1>
+        </div>
+        <div class="actions">
+          <button id="unit-toggle" type="button" class="btn">Switch to °F</button>
+          <button id="refresh" type="button" class="btn">Refresh</button>
+        </div>
+      </header>
+
+      <section class="temp-row" aria-label="Current temperature">
+        <p id="temperature" class="temperature">--°</p>
+        <div class="temp-meta">
+          <p id="high-low">H --° / L --°</p>
+          <p id="precipitation">Rain -- mm</p>
+        </div>
+      </section>
+
+      <footer class="card-bottom">
+        <p id="local-time">Local time --:--</p>
+        <p class="meta">68.2°N, 14.4°E · Europe/Oslo · Open-Meteo</p>
+      </footer>
+    </article>
+  </main>
   <script src="app.js"></script>
 </body>
 </html>

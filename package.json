@@ -11,6 +11,7 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "fieldtheory": "^1.3.2",
     "motion": "^12.38.0"
   }
 }
