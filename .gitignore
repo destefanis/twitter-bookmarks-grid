@@ -6,3 +6,4 @@ folders-data.json
 .DS_Store
 .claude/
 lucas-centered-animation/
+.vercel
